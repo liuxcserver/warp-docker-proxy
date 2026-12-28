@@ -22,7 +22,7 @@ RUN curl -fsSL https://pkg.cloudflareclient.com/pubkey.gpg | sudo gpg --yes --de
 RUN wget -O /tmp/gost.tar.gz https://github.com/ginuerzh/gost/releases/download/v2.12.0/gost_2.12.0_linux_amd64.tar.gz
 RUN tar -zxvf /tmp/gost.tar.gz -C /usr/local/bin/ && chmod +x /usr/local/bin/gost
 # install gost
-RUN wget -O /tmp/warp.deb https://downloads.cloudflareclient.com/v1/download/trixie-intel/version/2026.1.150.0
+RUN wget -O /tmp/warp.deb https://downloads.cloudflareclient.com/v1/download/trixie-intel/version/2026.9.3927.0
 RUN dpkg -i /tmp/warp.deb
 
 # clean tmp pkg and apt
