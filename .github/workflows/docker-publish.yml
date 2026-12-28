@@ -3,13 +3,11 @@ on:
   push:
     branches:
       - master
-      - release
-      - develop-lib
     tags:
       - 'v*'
   workflow_dispatch:
 
-# --- 新增：关键权限配置 ---
+# --- 关键权限配置 ---
 permissions:
   contents: read
   packages: write # 允许推送镜像
@@ -22,6 +20,13 @@ jobs:
       - name: 🛑 Checkout code
         uses: actions/checkout@v4
 
+      # ===== QEMU 多架构模拟（arm64 构建必需）=====
+      - name: 🧩 Set up QEMU
+        uses: docker/setup-qemu-action@v3
+        with:
+          platforms: arm64
+      # 只装 arm64，x86 是 runner 原生，不需要模拟，构建更快
+
       - name: 🐳 Set up Docker Buildx
         uses: docker/setup-buildx-action@v3
 
@@ -32,7 +37,7 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }} # 现在它有写入权了
 
-      # 👇 新增：只登录 DockerHub，不影响原有逻辑
+      # 登录 DockerHub
       - name: Login to DockerHub
         uses: docker/login-action@v3
         with:
@@ -42,33 +47,33 @@ jobs:
       - name: 🏷️ Generate Tags
         id: meta
         run: |
-          # ==============================================
-          # 你原来的所有标签逻辑 完全不变！
-          # ==============================================
           GHCR_IMAGE="ghcr.io/${{ github.repository_owner }}/warp-docker-proxy"
+          DH_IMAGE="${{ secrets.DOCKERHUB_USERNAME }}/warp-docker-proxy"
+          SHORT_SHA=$(echo "${{ github.sha }}" | cut -c1-7)
           TAGS=""
-          if [[ "${{ github.ref_type }}" == "branch" ]]; then
-            TAGS="${GHCR_IMAGE}:${{ github.ref_name }}"
-          fi
-          if [[ "${{ github.ref_name }}" == "release" ]]; then
+
+          # ---------- GHCR 标签 ----------
+          if [[ "${{ github.ref_name }}" == "master" ]]; then
             TAGS="${TAGS},${GHCR_IMAGE}:latest"
           fi
           if [[ "${{ github.ref_type }}" == "tag" ]]; then
-            TAGS="${GHCR_IMAGE}:${{ github.ref_name }}"
+            TAGS="${TAGS},${GHCR_IMAGE}:${{ github.ref_name }}"
           fi
-          SHORT_SHA=$(echo "${{ github.sha }}" | cut -c1-7)
           TAGS="${TAGS},${GHCR_IMAGE}:sha-${SHORT_SHA}"
+
+          # ---------- DockerHub 标签 ----------
+          # release 分支 -> DockerHub 出 latest
+          if [[ "${{ github.ref_name }}" == "master" ]]; then
+            TAGS="${TAGS},${DH_IMAGE}:latest"
+          fi
+          # 打 tag（v*）-> DockerHub 也推对应版本号，例如 v1.0.0
+          if [[ "${{ github.ref_type }}" == "tag" ]]; then
+            TAGS="${TAGS},${DH_IMAGE}:${{ github.ref_name }}"
+          fi
+
+          # 去掉开头多余的逗号，一次性写出
           TAGS=$(echo "$TAGS" | sed 's/^,//')
           echo "tags=$TAGS" >> $GITHUB_OUTPUT
-
-          # ==============================================
-          # 👇 新增：只额外添加 latest 到 DockerHub
-          # ==============================================
-          if [[ "${{ github.ref_name }}" == "release" ]]; then
-            DH_LATEST="${{ secrets.DOCKERHUB_USERNAME }}/warp-docker-proxy:latest"
-            TAGS="${TAGS},${DH_LATEST}"
-            echo "tags=$TAGS" >> $GITHUB_OUTPUT
-          fi
 
       - name: Build and push
         uses: docker/build-push-action@v6
