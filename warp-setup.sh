@@ -14,36 +14,36 @@ if [ -s "/var/lib/cloudflare-warp/reg.json" ]; then
 else
 
   echo "Setting warp mode"
-  sudo -u cloudflare warp-cli --accept-tos mode warp
+  run-as-cloudflare warp-cli --accept-tos mode warp
 
   # registry warp (free/zero trust)
   if [ -z "$WARP_TOKEN" ]; then
       # 注册 free 账号
-      sudo -u cloudflare warp-cli --accept-tos registration new
+      run-as-cloudflare warp-cli --accept-tos registration new
       if [ -n "$WARP_LICENSE" ]; then
         echo "set WARP License..."
-        sudo -u cloudflare warp-cli registration license "$WARP_LICENSE"
+        run-as-cloudflare warp-cli registration license "$WARP_LICENSE"
       fi
   else
       # 注册 zero trust 账户
       TEAM_NAME=$(echo "$WARP_TOKEN" | grep -oP '(?<=//)[^/]+')
       TEAM_NAME=${TEAM_NAME%%.*}
-      sudo -u cloudflare warp-cli --accept-tos registration new "$TEAM_NAME"
-      sudo -u cloudflare warp-cli --accept-tos registration initialize-token-callback
-      sudo -u cloudflare warp-cli --accept-tos registration token "$WARP_TOKEN"
+      run-as-cloudflare warp-cli --accept-tos registration new "$TEAM_NAME"
+      run-as-cloudflare warp-cli --accept-tos registration initialize-token-callback
+      run-as-cloudflare warp-cli --accept-tos registration token "$WARP_TOKEN"
   fi
 
   # 检查注册状态
   echo "registration status"
-  sudo -u cloudflare warp-cli --accept-tos registration show
+  run-as-cloudflare warp-cli --accept-tos registration show
   # 连接warp
   echo "connect warp"
-  sudo -u cloudflare warp-cli --accept-tos connect
+  run-as-cloudflare warp-cli --accept-tos connect
 
   # Loop to check if WARP is Connected
   RETRY_COUNT=1
   while true; do
-      status=$(sudo -u cloudflare warp-cli --accept-tos status)
+      status=$(run-as-cloudflare warp-cli --accept-tos status)
       trace=$(curl -s --max-time 10 https://www.cloudflare.com/cdn-cgi/trace | grep warp)
         if [[ $status == *"Connected"* ]] && [[ -n "$trace" ]] && [[ ! $trace == *"off"* ]]; then
             echo "WARP is Connected and active (warp=on/plus)."
@@ -71,14 +71,14 @@ while true; do
     sleep 30
 
     # 捕获状态，即使命令失败也不让脚本退出
-    status=$(sudo -u cloudflare warp-cli --accept-tos status 2>/dev/null || echo "disconnected")
+    status=$(run-as-cloudflare warp-cli --accept-tos status 2>/dev/null || echo "disconnected")
 
     if [[ $status != *"Connected"* ]]; then
         echo "WARP connection lost. Attempting to reconnect... (Attempt $((RETRY_COUNT+1)))"
 
         # 尝试重连，如果重连失败，等待时间逐渐增加 (5s, 10s, 15s...)
-        if ! sudo -u cloudflare warp-cli --accept-tos connect; then
-            local backoff_time=$((5 + RETRY_COUNT * 5))
+        if ! run-as-cloudflare warp-cli --accept-tos connect; then
+            backoff_time=$((5 + RETRY_COUNT * 5))
             backoff_time=$((backoff_time > 30 ? 30 : backoff_time)) # 最大不超过30秒
             echo "Reconnect failed. Retrying in ${backoff_time}s..."
             sleep $backoff_time
