@@ -2,82 +2,84 @@ name: Docker Build & Push
 on:
   push:
     branches:
-      - master
+    - master
     tags:
-      - 'v*'
+    - 'v*'
   workflow_dispatch:
 
-# --- 关键权限配置 ---
+# --- 权限配置 ---
 permissions:
   contents: read
-  packages: write # 允许推送镜像
+  packages: write   # 推送 GHCR 镜像所需
 
 jobs:
   build:
     runs-on: ubuntu-latest
 
     steps:
-      - name: 🛑 Checkout code
-        uses: actions/checkout@v4
+    - name: Checkout code
+      uses: actions/checkout@v4
 
-      # ===== QEMU 多架构模拟（arm64 构建必需）=====
-      - name: 🧩 Set up QEMU
-        uses: docker/setup-qemu-action@v3
-        with:
+    # 1) QEMU 必须在构建之前装：让 x86 runner 能执行 arm64 的 RUN 指令
+    - name: Set up QEMU
+      uses: docker/setup-qemu-action@v3
+      with:
           platforms: arm64
-      # 只装 arm64，x86 是 runner 原生，不需要模拟，构建更快
 
-      - name: 🐳 Set up Docker Buildx
-        uses: docker/setup-buildx-action@v3
+    # 2) 启用 buildx（多平台构建依赖其 docker-container driver）
+    - name: Set up Docker Buildx
+      uses: docker/setup-buildx-action@v3
 
-      - name: 🔐 Login to GHCR
-        uses: docker/login-action@v3
-        with:
+    # 3) 登录两个目标 registry，必须在 push 之前
+    - name: Login to GHCR
+      uses: docker/login-action@v3
+      with:
           registry: ghcr.io
           username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }} # 现在它有写入权了
+          password: ${{ secrets.GITHUB_TOKEN }}
 
-      # 登录 DockerHub
-      - name: Login to DockerHub
-        uses: docker/login-action@v3
-        with:
+    - name: Login to DockerHub
+      uses: docker/login-action@v3
+      with:
           username: ${{ secrets.DOCKERHUB_USERNAME }}
           password: ${{ secrets.DOCKERHUB_TOKEN }}
 
-      - name: 🏷️ Generate Tags
-        id: meta
-        run: |
-          GHCR_IMAGE="ghcr.io/${{ github.repository_owner }}/warp-docker-proxy"
-          DH_IMAGE="${{ secrets.DOCKERHUB_USERNAME }}/warp-docker-proxy"
-          SHORT_SHA=$(echo "${{ github.sha }}" | cut -c1-7)
-          TAGS=""
+    # 4) 生成 tags（id 为 meta，供最后一步引用）
+    - name: Generate Tags
+      id: meta
+      run: |
+        GHCR_IMAGE="ghcr.io/${{ github.repository_owner }}/warp-docker-proxy"
+        DH_IMAGE="${{ secrets.DOCKERHUB_USERNAME }}/warp-docker-proxy"
+        SHORT_SHA=$(echo "${{ github.sha }}" | cut -c1-7)
+        TAGS=""
 
-          # ---------- GHCR 标签 ----------
-          if [[ "${{ github.ref_name }}" == "master" ]]; then
-            TAGS="${TAGS},${GHCR_IMAGE}:latest"
-          fi
-          if [[ "${{ github.ref_type }}" == "tag" ]]; then
-            TAGS="${TAGS},${GHCR_IMAGE}:${{ github.ref_name }}"
-          fi
-          TAGS="${TAGS},${GHCR_IMAGE}:sha-${SHORT_SHA}"
+        # ---------- GHCR 标签 ----------
+        if [[ "${{ github.ref_name }}" == "master" ]]; then
+        TAGS="${TAGS},${GHCR_IMAGE}:latest"
+        fi
+        if [[ "${{ github.ref_type }}" == "tag" ]]; then
+        TAGS="${TAGS},${GHCR_IMAGE}:${{ github.ref_name }}"
+        fi
+        TAGS="${TAGS},${GHCR_IMAGE}:sha-${SHORT_SHA}"
 
-          # ---------- DockerHub 标签 ----------
-          # release 分支 -> DockerHub 出 latest
-          if [[ "${{ github.ref_name }}" == "master" ]]; then
-            TAGS="${TAGS},${DH_IMAGE}:latest"
-          fi
-          # 打 tag（v*）-> DockerHub 也推对应版本号，例如 v1.0.0
-          if [[ "${{ github.ref_type }}" == "tag" ]]; then
-            TAGS="${TAGS},${DH_IMAGE}:${{ github.ref_name }}"
-          fi
+        # ---------- DockerHub 标签 ----------
+        if [[ "${{ github.ref_name }}" == "master" ]]; then
+        TAGS="${TAGS},${DH_IMAGE}:latest"
+        fi
+        if [[ "${{ github.ref_type }}" == "tag" ]]; then
+        TAGS="${TAGS},${DH_IMAGE}:${{ github.ref_name }}"
+        fi
 
-          # 去掉开头多余的逗号，一次性写出
-          TAGS=$(echo "$TAGS" | sed 's/^,//')
-          echo "tags=$TAGS" >> $GITHUB_OUTPUT
+        TAGS=$(echo "$TAGS" | sed 's/^,//')
+        echo "tags=$TAGS" >> $GITHUB_OUTPUT
 
-      - name: Build and push
-        uses: docker/build-push-action@v6
-        with:
+    # 5) 真正执行构建与推送（全 job 只保留这一个 Build and push）
+    - name: Build and push
+      uses: docker/build-push-action@v6
+      with:
           context: .
           push: true
+          platforms: linux/amd64,linux/arm64   # 触发 TARGETARCH=arm64 的关键
           tags: ${{ steps.meta.outputs.tags }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
